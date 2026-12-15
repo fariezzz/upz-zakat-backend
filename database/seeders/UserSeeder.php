@@ -14,9 +14,9 @@ class UserSeeder extends Seeder
         User::updateOrCreate(
             ['email' => 'admin@unsil.ac.id'],
             [
-                'name'     => 'Administrator UPZ',
+                'name'     => 'Admin UPZ',
                 'password' => Hash::make('password'),
-                'role'     => 'administrator',
+                'role'     => User::ROLE_ADMIN,
             ]
         );
 
@@ -25,7 +25,16 @@ class UserSeeder extends Seeder
             [
                 'name'     => 'Bendahara UPZ Unsil',
                 'password' => Hash::make('password'),
-                'role'     => 'administrator',
+                'role'     => User::ROLE_ADMIN,
+            ]
+        );
+
+        User::updateOrCreate(
+            ['email' => 'petugas@unsil.ac.id'],
+            [
+                'name'     => 'Petugas UPZ Unsil',
+                'password' => Hash::make('password'),
+                'role'     => User::ROLE_PETUGAS,
             ]
         );
 

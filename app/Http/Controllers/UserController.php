@@ -10,18 +10,14 @@ use Illuminate\Validation\Rule;
 
 class UserController extends Controller
 {
-    /**
-     * GET /api/users
-     * Hanya bisa diakses oleh role: administrator
-     */
+    // GET /api/users (khusus Admin — hanya menampilkan akun pengelola Admin & Petugas)
     public function index(Request $request)
     {
-        // Otoritas: Pastikan hanya administrator yang bisa mengakses
-        if ($request->user()->role !== 'administrator') {
-            return response()->json(['message' => 'Akses ditolak. Hanya administrator yang dapat mengelola pengguna.'], 403);
+        if (!$request->user()->isAdmin()) {
+            return response()->json(['message' => 'Akses ditolak. Hanya Admin yang dapat mengelola pengguna.'], 403);
         }
 
-        $query = User::query();
+        $query = User::query()->whereIn('role', User::STAFF_ALIASES);
 
         if ($search = $request->query('search')) {
             $like = Muzakki::likeOperator();
@@ -32,45 +28,58 @@ class UserController extends Controller
         }
 
         if ($role = $request->query('role')) {
-            $query->where('role', $role);
+            $canonical = User::normalizeRole($role);
+            if ($canonical === User::ROLE_ADMIN) {
+                $query->whereIn('role', User::ADMIN_ALIASES);
+            } elseif ($canonical === User::ROLE_PETUGAS) {
+                $query->whereIn('role', User::PETUGAS_ALIASES);
+            } else {
+                $query->where('role', $canonical);
+            }
         }
 
         $perPage = min((int) $request->query('per_page', 10), 100);
         $data = $query->orderByDesc('created_at')->paginate($perPage);
 
+        $totalAdmin = User::whereIn('role', User::ADMIN_ALIASES)->count();
+        $totalPetugas = User::whereIn('role', User::PETUGAS_ALIASES)->count();
+
         return response()->json([
-            'data' => collect($data->items())->map(fn($u) => [
+            'data' => collect($data->items())->map(fn ($u) => [
                 'id'         => $u->id,
                 'name'       => $u->name,
                 'email'      => $u->email,
-                'role'       => $u->role ?? 'operator',
+                'role'       => $u->canonicalRole() ?: User::ROLE_PETUGAS,
                 'created_at' => $u->created_at,
             ]),
             'meta' => [
-                'current_page' => $data->currentPage(),
-                'last_page'    => $data->lastPage(),
-                'per_page'     => $data->perPage(),
-                'total'        => $data->total(),
-                'total_admin'  => User::where('role', 'administrator')->count(),
-                'total_operator' => User::where('role', 'operator')->count(),
+                'current_page'   => $data->currentPage(),
+                'last_page'      => $data->lastPage(),
+                'per_page'       => $data->perPage(),
+                'total'          => $data->total(),
+                'total_admin'    => $totalAdmin,
+                'total_petugas'  => $totalPetugas,
+                'total_operator' => $totalPetugas,
             ],
         ]);
     }
 
-    /**
-     * POST /api/users
-     */
+    // POST /api/users
     public function store(Request $request)
     {
-        if ($request->user()->role !== 'administrator') {
+        if (!$request->user()->isAdmin()) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
+
+        $request->merge([
+            'role' => User::normalizeRole($request->input('role')),
+        ]);
 
         $validated = $request->validate([
             'name'     => 'required|string|max:255',
             'email'    => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:8',
-            'role'     => ['required', Rule::in(['administrator', 'operator'])],
+            'role'     => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_PETUGAS])],
         ], [
             'name.required'     => 'Nama pengguna wajib diisi.',
             'email.required'    => 'Alamat email wajib diisi.',
@@ -78,6 +87,7 @@ class UserController extends Controller
             'password.required' => 'Kata sandi wajib diisi.',
             'password.min'      => 'Kata sandi minimal 8 karakter.',
             'role.required'     => 'Peran pengguna wajib dipilih.',
+            'role.in'           => 'Peran pengelola hanya boleh Admin atau Petugas.',
         ]);
 
         $user = User::create([
@@ -93,38 +103,41 @@ class UserController extends Controller
                 'id'         => $user->id,
                 'name'       => $user->name,
                 'email'      => $user->email,
-                'role'       => $user->role,
+                'role'       => $user->canonicalRole(),
                 'created_at' => $user->created_at,
             ],
         ], 201);
     }
 
-    /**
-     * PUT /api/users/{user}
-     */
+    // PUT /api/users/{user}
     public function update(Request $request, User $user)
     {
-        if ($request->user()->role !== 'administrator') {
+        if (!$request->user()->isAdmin()) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
+
+        $request->merge([
+            'role' => User::normalizeRole($request->input('role')),
+        ]);
 
         $validated = $request->validate([
             'name'     => 'required|string|max:255',
             'email'    => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'role'     => ['required', Rule::in(['administrator', 'operator'])],
+            'role'     => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_PETUGAS])],
             'password' => 'nullable|string|min:8',
         ], [
-            'name.required' => 'Nama pengguna wajib diisi.',
+            'name.required'  => 'Nama pengguna wajib diisi.',
             'email.required' => 'Alamat email wajib diisi.',
-            'email.unique' => 'Email sudah digunakan pengguna lain.',
-            'password.min' => 'Kata sandi baru minimal 8 karakter.',
+            'email.unique'   => 'Email sudah digunakan pengguna lain.',
+            'password.min'   => 'Kata sandi baru minimal 8 karakter.',
+            'role.in'        => 'Peran pengelola hanya boleh Admin atau Petugas.',
         ]);
 
-        // Pencegahan keamanan: jika mengubah role diri sendiri menjadi operator padahal satu-satunya admin
-        if ($user->id === $request->user()->id && $validated['role'] !== 'administrator') {
-            $adminCount = User::where('role', 'administrator')->count();
+        // Cegah demote satu-satunya Admin di sistem
+        if ($user->isAdmin() && $validated['role'] !== User::ROLE_ADMIN) {
+            $adminCount = User::whereIn('role', User::ADMIN_ALIASES)->count();
             if ($adminCount <= 1) {
-                return response()->json(['message' => 'Tidak dapat mengubah peran. Sistem harus memiliki minimal satu administrator.'], 422);
+                return response()->json(['message' => 'Tidak dapat mengubah peran. Sistem harus memiliki minimal satu Admin.'], 422);
             }
         }
 
@@ -144,35 +157,31 @@ class UserController extends Controller
                 'id'         => $user->id,
                 'name'       => $user->name,
                 'email'      => $user->email,
-                'role'       => $user->role,
+                'role'       => $user->canonicalRole(),
                 'created_at' => $user->created_at,
             ],
         ]);
     }
 
-    /**
-     * DELETE /api/users/{user}
-     */
+    // DELETE /api/users/{user}
     public function destroy(Request $request, User $user)
     {
-        if ($request->user()->role !== 'administrator') {
+        if (!$request->user()->isAdmin()) {
             return response()->json(['message' => 'Akses ditolak.'], 403);
         }
 
-        // Keamanan: Tidak boleh menghapus akun diri sendiri yang sedang aktif
         if ($user->id === $request->user()->id) {
             return response()->json(['message' => 'Anda tidak dapat menghapus akun Anda sendiri saat sedang masuk.'], 422);
         }
 
-        // Keamanan: Sistem harus memiliki setidaknya 1 admin
-        if ($user->role === 'administrator') {
-            $adminCount = User::where('role', 'administrator')->count();
+        if ($user->isAdmin()) {
+            $adminCount = User::whereIn('role', User::ADMIN_ALIASES)->count();
             if ($adminCount <= 1) {
-                return response()->json(['message' => 'Tidak dapat menghapus satu-satunya administrator di sistem.'], 422);
+                return response()->json(['message' => 'Tidak dapat menghapus satu-satunya Admin di sistem.'], 422);
             }
         }
 
-        $user->tokens()->delete(); // Revoke token
+        $user->tokens()->delete();
         $user->delete();
 
         return response()->json(['message' => "Pengguna {$user->name} berhasil dihapus."]);

@@ -4,8 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Muzakki;
 use App\Models\Pegawai;
+use App\Models\User;
 use Database\Seeders\PegawaiExcelSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
@@ -150,6 +154,149 @@ class PegawaiLookupTest extends TestCase
         } finally {
             putenv('PEGAWAI_EXCEL_PATH');
             unset($_ENV['PEGAWAI_EXCEL_PATH']);
+            @unlink($tmpPath);
+        }
+    }
+
+    public function test_admin_can_crud_pegawai_and_lookup_immediately_finds_it(): void
+    {
+        $admin = User::create([
+            'name'     => 'Admin UPZ',
+            'email'    => 'admin.pegawai@unsil.ac.id',
+            'password' => Hash::make('secret123'),
+            'role'     => User::ROLE_ADMIN,
+        ]);
+        $petugas = User::create([
+            'name'     => 'Petugas UPZ',
+            'email'    => 'petugas.pegawai@unsil.ac.id',
+            'password' => Hash::make('secret123'),
+            'role'     => User::ROLE_PETUGAS,
+        ]);
+
+        // Petugas tidak boleh mengakses manajemen data awal pegawai (khusus Admin)
+        Sanctum::actingAs($petugas);
+        $this->getJson('/api/pegawai')->assertStatus(403);
+        $this->postJson('/api/pegawai', [
+            'nip'           => '199305102022031005',
+            'nama'          => 'Dosen Uji',
+            'tanggal_lahir' => '1993-05-10',
+        ])->assertStatus(403);
+
+        // Admin menambah data awal pegawai baru
+        Sanctum::actingAs($admin);
+        $createRes = $this->postJson('/api/pegawai', [
+            'nip'                => '199305102022031005',
+            'nama'               => 'Dr. Rina Kusuma, M.Pd.',
+            'tanggal_lahir'      => '1993-05-10',
+            'kategori'           => 'Dosen',
+            'status_kepegawaian' => 'PNS',
+            'fakultas'           => 'Fakultas Teknik',
+            'unit_kerja'         => 'Informatika',
+            'jabatan'            => 'Lektor',
+            'jenis_kelamin'      => 'Perempuan',
+            'gaji_pokok'         => 4500000,
+            'tunjangan_kinerja'  => 2500000,
+        ]);
+
+        $createRes->assertStatus(201)
+            ->assertJsonPath('data.nip', '199305102022031005')
+            ->assertJsonPath('data.total_penghasilan', 7000000);
+
+        $pegawaiId = $createRes->json('data.id');
+
+        // NIP duplikat ditolak 422
+        $this->postJson('/api/pegawai', [
+            'nip'           => '199305102022031005',
+            'nama'          => 'Duplikat',
+            'tanggal_lahir' => '1993-05-10',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['nip']);
+
+        // Daftar pegawai tampil dengan meta statistik
+        $this->getJson('/api/pegawai?search=Rina')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total_pegawai', 1)
+            ->assertJsonPath('meta.total_dosen', 1);
+
+        // Lookup publik langsung menemukan pegawai yang baru diinput admin
+        $this->postJson('/api/public/pegawai/lookup', [
+            'nip'           => '199305102022031005',
+            'tanggal_lahir' => '1993-05-10',
+        ])->assertStatus(200)
+            ->assertJsonPath('data.nama', 'Dr. Rina Kusuma, M.Pd.')
+            ->assertJsonPath('data.total_penghasilan', 7000000);
+
+        // Update komponen penghasilan menghitung ulang total_penghasilan
+        $this->putJson("/api/pegawai/{$pegawaiId}", [
+            'nip'                => '199305102022031005',
+            'nama'               => 'Dr. Rina Kusuma, M.Pd.',
+            'tanggal_lahir'      => '1993-05-10',
+            'gaji_pokok'         => 5000000,
+            'tunjangan_profesi'  => 3000000,
+            'tunjangan_kinerja'  => 2500000,
+        ])->assertStatus(200)
+            ->assertJsonPath('data.total_penghasilan', 10500000);
+
+        // Hapus data awal pegawai
+        $this->deleteJson("/api/pegawai/{$pegawaiId}")->assertStatus(200);
+        $this->assertDatabaseMissing('pegawai', ['id' => $pegawaiId]);
+    }
+
+    public function test_admin_can_import_pegawai_excel_and_download_template(): void
+    {
+        $admin = User::create([
+            'name'     => 'Admin Import',
+            'email'    => 'admin.import@unsil.ac.id',
+            'password' => Hash::make('secret123'),
+            'role'     => User::ROLE_ADMIN,
+        ]);
+
+        Sanctum::actingAs($admin);
+
+        // Unduh template Excel berhasil
+        $this->get('/api/pegawai/template')
+            ->assertStatus(200)
+            ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        // Buat file Excel sederhana dan impor via POST /api/pegawai/import
+        $tmpPath = storage_path('framework/testing_upload_pegawai_' . uniqid() . '.xlsx');
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setCellValue('A1', 'NIP');
+        $sheet->setCellValue('B1', 'Nama');
+        $sheet->setCellValue('C1', 'Tanggal Lahir');
+        $sheet->setCellValue('D1', 'Kategori');
+        $sheet->setCellValue('E1', 'Fakultas');
+        $sheet->setCellValue('F1', 'Gaji Pokok');
+
+        $sheet->setCellValueExplicit('A2', '198907212020121004', \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        $sheet->setCellValue('B2', 'HENDRA GUNAWAN');
+        $sheet->setCellValue('C2', '1989-07-21');
+        $sheet->setCellValue('D2', 'Tendik');
+        $sheet->setCellValue('E2', 'FT');
+        $sheet->setCellValue('F2', 3800000);
+
+        (new Xlsx($spreadsheet))->save($tmpPath);
+
+        try {
+            $upload = new UploadedFile(
+                $tmpPath,
+                'pegawai-baru.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+
+            $this->post('/api/pegawai/import', ['file' => $upload], ['Accept' => 'application/json'])
+                ->assertStatus(200)
+                ->assertJsonPath('summary.created', 1)
+                ->assertJsonPath('summary.imported', 1);
+
+            $p = Pegawai::where('nip', '198907212020121004')->firstOrFail();
+            $this->assertSame('Hendra Gunawan', $p->nama);
+            $this->assertSame(3800000, $p->total_penghasilan);
+        } finally {
             @unlink($tmpPath);
         }
     }

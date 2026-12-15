@@ -119,4 +119,51 @@ class AuthAndRoleAccessTest extends TestCase
         $this->get('/api/storage/berita/../../.env')->assertStatus(404);
         $this->get('/storage/berita/../../.env')->assertStatus(404);
     }
+
+    public function test_staff_roles_only_allow_admin_and_petugas_and_exclude_muzakki_from_users_list(): void
+    {
+        $admin = User::create([
+            'name'     => 'Admin Utama',
+            'email'    => 'admin.role@unsil.ac.id',
+            'password' => Hash::make('secret123'),
+            'role'     => User::ROLE_ADMIN,
+        ]);
+
+        User::create([
+            'name'     => 'Akun Muzakki',
+            'email'    => 'muzakki.list@unsil.ac.id',
+            'password' => Hash::make('secret123'),
+            'role'     => User::ROLE_MUZAKKI,
+        ]);
+
+        Sanctum::actingAs($admin);
+
+        // Tambah Petugas -> tersimpan dengan role kanonik 'petugas'
+        $this->postJson('/api/users', [
+            'name'     => 'Petugas Satu',
+            'email'    => 'petugas1@unsil.ac.id',
+            'password' => 'secret123',
+            'role'     => 'petugas',
+        ])->assertStatus(201)
+            ->assertJsonPath('data.role', 'petugas');
+
+        // Role selain admin & petugas ditolak 422
+        $this->postJson('/api/users', [
+            'name'     => 'Role Tidak Valid',
+            'email'    => 'invalid.role@unsil.ac.id',
+            'password' => 'secret123',
+            'role'     => 'bendahara',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['role']);
+
+        // Daftar /api/users hanya menampilkan Admin & Petugas (bukan akun Muzakki)
+        $listRes = $this->getJson('/api/users')
+            ->assertStatus(200)
+            ->assertJsonPath('meta.total_admin', 1)
+            ->assertJsonPath('meta.total_petugas', 1)
+            ->assertJsonCount(2, 'data');
+
+        $emails = collect($listRes->json('data'))->pluck('email')->all();
+        $this->assertNotContains('muzakki.list@unsil.ac.id', $emails);
+    }
 }

@@ -183,11 +183,11 @@ class PengaturanController extends Controller
             ], 422);
         }
 
-        // Pengaturan sistem (nisab, rekening utama, privasi) khusus administrator
-        if ($key === 'sistem' && $request->user()?->role !== 'administrator') {
+        // Pengaturan sistem (nisab, rekening utama, privasi) khusus Admin
+        if ($key === 'sistem' && !$request->user()?->isAdmin()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Hanya Administrator yang dapat mengubah pengaturan sistem.',
+                'message' => 'Hanya Admin yang dapat mengubah pengaturan sistem.',
             ], 403);
         }
 

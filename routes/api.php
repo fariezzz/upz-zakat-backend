@@ -69,9 +69,9 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ——————————————————————————————
-    // Dashboard & Manajemen (khusus administrator & operator)
+    // Dashboard & Manajemen (khusus Admin & Petugas)
     // ——————————————————————————————
-    Route::middleware('role:administrator,operator')->group(function () {
+    Route::middleware('role:admin,petugas')->group(function () {
         Route::post('/muzakki/create-account', [MuzakkiAccountController::class, 'createAccount']);
 
         // Dashboard Routes
@@ -151,10 +151,18 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // ——————————————————————————————
-    // Khusus Administrator
+    // Khusus Admin
     // ——————————————————————————————
-    Route::middleware('role:administrator')->group(function () {
+    Route::middleware('role:admin')->group(function () {
         Route::delete('/transaksi/{id}', [TransaksiController::class, 'destroy']);
+
+        // Data Awal Pegawai UNSIL (Dosen & Staf)
+        Route::get('/pegawai/template',     [PegawaiController::class, 'downloadTemplate']);
+        Route::post('/pegawai/import',      [PegawaiController::class, 'importExcel']);
+        Route::get('/pegawai',              [PegawaiController::class, 'index']);
+        Route::post('/pegawai',             [PegawaiController::class, 'store']);
+        Route::put('/pegawai/{pegawai}',    [PegawaiController::class, 'update']);
+        Route::delete('/pegawai/{pegawai}', [PegawaiController::class, 'destroy']);
 
         // Laporan Keuangan
         Route::get('/laporan/ringkasan', [LaporanController::class, 'ringkasan']);

@@ -29,10 +29,10 @@ class AuthController extends Controller
             ]);
         }
 
-        // Hanya administrator dan operator yang bisa login di halaman admin
-        if ($user->role !== 'administrator' && $user->role !== 'operator') {
+        // Hanya Admin dan Petugas yang dapat masuk ke dashboard pengelola
+        if (! $user->isStaff()) {
             throw ValidationException::withMessages([
-                'email' => ['Akun ini tidak memiliki akses ke halaman admin.'],
+                'email' => ['Akun ini tidak memiliki akses ke halaman pengelola.'],
             ]);
         }
 
@@ -47,7 +47,7 @@ class AuthController extends Controller
                 'id'    => $user->id,
                 'name'  => $user->name,
                 'email' => $user->email,
-                'role'  => $user->role,
+                'role'  => $user->canonicalRole(),
             ],
         ]);
     }
@@ -75,7 +75,7 @@ class AuthController extends Controller
             'id'    => $user->id,
             'name'  => $user->name,
             'email' => $user->email,
-            'role'  => $user->role ?? 'administrator',
+            'role'  => $user->canonicalRole() ?: User::ROLE_ADMIN,
             'created_at' => $user->created_at,
         ]);
     }
@@ -104,7 +104,7 @@ class AuthController extends Controller
                 'id'    => $user->id,
                 'name'  => $user->name,
                 'email' => $user->email,
-                'role'  => $user->role ?? 'administrator',
+                'role'  => $user->canonicalRole() ?: User::ROLE_ADMIN,
             ],
         ]);
     }

@@ -11,14 +11,16 @@ use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, HasApiTokens;
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var list<string>
-     */
+    public const ROLE_ADMIN = 'admin';
+    public const ROLE_PETUGAS = 'petugas';
+    public const ROLE_MUZAKKI = 'muzakki';
+
+    public const ADMIN_ALIASES = ['admin', 'administrator'];
+    public const PETUGAS_ALIASES = ['petugas', 'operator'];
+    public const STAFF_ALIASES = ['admin', 'administrator', 'petugas', 'operator'];
+
     protected $fillable = [
         'name',
         'email',
@@ -31,22 +33,12 @@ class User extends Authenticatable
         'temp_password',
     ];
 
-    /**
-     * The attributes that should be hidden for serialization.
-     *
-     * @var list<string>
-     */
     protected $hidden = [
         'password',
         'remember_token',
         'temp_password',
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [
@@ -54,5 +46,36 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_first_login' => 'boolean',
         ];
+    }
+
+    // Normalisasi role lama (administrator/operator) ke role kanonik (admin/petugas)
+    public static function normalizeRole(?string $role): string
+    {
+        $normalized = strtolower(trim((string) $role));
+        return match ($normalized) {
+            'administrator', 'admin' => self::ROLE_ADMIN,
+            'operator', 'petugas'    => self::ROLE_PETUGAS,
+            default                  => $normalized,
+        };
+    }
+
+    public function canonicalRole(): string
+    {
+        return self::normalizeRole($this->role);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->canonicalRole() === self::ROLE_ADMIN;
+    }
+
+    public function isPetugas(): bool
+    {
+        return $this->canonicalRole() === self::ROLE_PETUGAS;
+    }
+
+    public function isStaff(): bool
+    {
+        return in_array($this->canonicalRole(), [self::ROLE_ADMIN, self::ROLE_PETUGAS], true);
     }
 }
